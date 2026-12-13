@@ -30,3 +30,9 @@ th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e4e7eb; font-
 .bar .track { flex: 1; background: #e4e7eb; border-radius: 4px; height: 12px; }
 .bar .fill { background: #1d4e89; height: 12px; border-radius: 4px; }
 @media (max-width: 600px) { .cards { grid-template-columns: 1fr; } }
+.budget .amounts { width: 140px; text-align: right; }
+.budget .note { width: 110px; color: #52606d; }
+.budget.warning .fill { background: #d98b00; }
+.budget.warning .note { color: #a86b00; }
+.budget.over .fill { background: #b42318; }
+.budget.over .note { color: #b42318; font-weight: 600; }
