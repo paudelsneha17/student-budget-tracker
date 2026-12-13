@@ -37,6 +37,20 @@ Sprint details are in [docs/sprints.md](docs/sprints.md).
 - **CI/CD:** GitHub Actions
 - **Project management:** Jira (Scrum board) and Confluence
 
+## How It Works
+
+```
+Browser (public/)  ──HTTP──>  Express API (src/app.js)  ──>  Store (src/store.js)
+  HTML, CSS, JS                 validation, routes            PostgreSQL if DATABASE_URL is set,
+  summary, budgets,             summary and budget math       in-memory otherwise
+  filters, CSV export
+```
+
+- **Frontend:** a single page that calls the API with `fetch` and redraws the summary cards, budget bars, category bars and transaction table.
+- **API:** Express routes validate input (positive amounts, known categories, `YYYY-MM-DD` dates) and compute totals, budget status and CSV.
+- **Storage:** `src/store.js` has two backends with the same functions. The app creates its tables on startup, so a new database needs no setup.
+- **Deploy:** every push to `main` runs the tests, builds a Docker image, and ships it to Cloud Run only if a smoke test passes (see Deployment).
+
 ## Project Structure
 
 ```
@@ -136,6 +150,17 @@ Repository secrets used by the pipeline:
 
 The service account needs the Cloud Run Admin, Artifact Registry Admin, Service Account User and Storage Admin roles.
 
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Deploy fails with *Missing repository secrets* | Add `GCP_SA_KEY`, `GCP_PROJECT_ID` and `GCP_REGION` under Settings > Secrets and variables > Actions. |
+| Deploy fails at the auth step with bad credentials | `GCP_SA_KEY` must be the whole JSON key file, starting with `{` and ending with `}`. |
+| Deploy fails with a permission error | The service account needs Cloud Run Admin, Artifact Registry Administrator, Service Account User and Storage Admin. |
+| Data disappears after a while on the live app | No `DATABASE_URL` is set, so the app is using memory. Add a Neon connection string as the `DATABASE_URL` secret. |
+| `/api/health` shows `"storage": "memory"` locally | Expected without `DATABASE_URL`. Use `docker compose up` to run with PostgreSQL. |
+| Port 8080 already in use | Run with another port: `PORT=3000 npm start`. |
+
 ## Git Workflow
 
 Every feature was built on its own branch and merged into `main` through a pull request after the tests passed:
@@ -150,19 +175,24 @@ Every feature was built on its own branch and merged into `main` through a pull 
 - `feature/budget-limits` → PR #8
 - `feature/edit-filter-export` → PR #9
 - `docs/final-readme` → PR #10
+- `docs/sprint-numbering` → PR #11
+- `fix/first-deploy` → PR #12
+- `docs/ai-usage-and-polish` → PR #13
 
 ## AI Tool Usage
 
-I used AI tools throughout this project and reviewed and tested what they produced.
+I built this project with Claude (Anthropic) as my AI coding assistant. I owned the project: I picked the idea, planned and tracked the sprints, made the decisions, set up the cloud side, and tested the app. Claude helped me write the code, tests and documentation, and helped me debug.
 
-| Tool | What I used it for |
+| My work | How Claude helped |
 |---|---|
-| Claude (Anthropic) | Planning the MVP scope, writing the Express API and frontend, writing the Jest tests, creating the Dockerfile and GitHub Actions workflow, and drafting this README |
-| Claude (Anthropic) | Sprint 2 (CI/CD): writing more automated tests, adding PostgreSQL storage, and moving the pipeline to Artifact Registry with a smoke test and rollback |
-| Claude (Anthropic) | Sprint 3 (features): building budget limits, editing, filters and CSV export, and polishing the UI |
-| Claude (Anthropic) | Walking through Google Cloud setup: creating a service account, giving it the right roles, and adding GitHub secrets |
+| Chose the idea and the users (college students, including international students adjusting to new living costs) and scoped the MVP | Brainstormed feature ideas with me |
+| Ran the project in Jira: set up the SCRUM board, planned Sprints 1, 2 and 3, decided what went into each sprint, and tracked progress | Helped me write and update the stories |
+| Decided the Sprint 3 features: budget limits, editing, filters and CSV export | Wrote the code for the features I chose |
+| Set up Google Cloud myself: project, service account, IAM roles, key and Artifact Registry | Walked me through the console step by step |
+| Added the GitHub repository secrets and got the pipeline deploying successfully | Read the Actions logs with me to find why deploys failed, and fixed the workflow |
+| Tested the app and checked the live deployment | Wrote the automated tests and drafted this README |
 
-What I learned from using AI: it was fast for boilerplate like the Dockerfile and workflow, but I still had to check the details myself. Examples: making sure the Cloud Run port matched the app's port, finding out that the original deploy failed because the Google Cloud secrets were missing from the repo, and catching that PostgreSQL dates could shift by a day depending on the server's time zone.
+**What I learned:** AI was fast at writing code, but it could not finish the project on its own. The deploy kept failing until I set up the Google Cloud permissions and secrets myself, and the first version of the new pipeline had a bug that only showed up on the first real deploy. I learned how to read CI logs, how service accounts and secrets connect GitHub to Google Cloud, and to check AI output against what actually happens in production.
 
 ## Author
 
