@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+env:
+  SERVICE: student-budget-tracker
+  AR_REPO: student-budget-tracker
 
 jobs:
   test:
@@ -17,31 +22,87 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - run: npm test
+      - name: Check the Docker image builds
+        run: docker build -t budget-tracker-ci .
 
   deploy:
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    env:
+      PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      REGION: ${{ secrets.GCP_REGION }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Make sure the Google Cloud secrets exist
+        env:
+          HAS_KEY: ${{ secrets.GCP_SA_KEY != '' }}
+        run: |
+          missing=""
+          [ "$HAS_KEY" = "true" ] || missing="$missing GCP_SA_KEY"
+          [ -n "$PROJECT_ID" ] || missing="$missing GCP_PROJECT_ID"
+          [ -n "$REGION" ] || missing="$missing GCP_REGION"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. Add them in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
       - uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
+
       - uses: google-github-actions/setup-gcloud@v2
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
-      - name: Build and push image
+
+      - name: Build and push image to Artifact Registry
         run: |
-          gcloud auth configure-docker --quiet
-          docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/student-budget-tracker:${{ github.sha }} .
-          docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/student-budget-tracker:${{ github.sha }}
-      - name: Deploy to Cloud Run
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/app:${{ github.sha }}"
+          gcloud artifacts repositories describe "$AR_REPO" --location "$REGION" >/dev/null 2>&1 || \
+            gcloud artifacts repositories create "$AR_REPO" --repository-format=docker --location "$REGION"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy new revision with no traffic
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          gcloud run deploy student-budget-tracker \
-            --image gcr.io/${{ secrets.GCP_PROJECT_ID }}/student-budget-tracker:${{ github.sha }} \
-            --region ${{ secrets.GCP_REGION }} \
+          ENV_FLAGS=""
+          if [ -n "$DATABASE_URL" ]; then ENV_FLAGS="--set-env-vars=DATABASE_URL=$DATABASE_URL"; fi
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE" \
+            --region "$REGION" \
             --platform managed \
             --allow-unauthenticated \
-            --port 8080
-      - name: Show URL
-        run: gcloud run services describe student-budget-tracker --region ${{ secrets.GCP_REGION }} --format='value(status.url)'
+            --port 8080 \
+            --no-traffic \
+            --tag candidate \
+            $ENV_FLAGS
+          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.traffic.filter(tag=candidate).url)' 2>/dev/null || true)
+          if [ -z "$URL" ]; then
+            URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format=json | python3 -c "import json,sys; t=json.load(sys.stdin)['status']['traffic']; print(next(x['url'] for x in t if x.get('tag')=='candidate'))")
+          fi
+          echo "CANDIDATE_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Smoke test the new revision
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$CANDIDATE_URL/api/health" | grep -q healthy; then
+              echo "Smoke test passed on $CANDIDATE_URL"; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Smoke test failed. Live traffic stays on the previous revision."
+          exit 1
+
+      - name: Send all traffic to the new revision
+        run: gcloud run services update-traffic "$SERVICE" --region "$REGION" --to-latest
+
+      - name: Show live URL
+        run: |
+          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
+          echo "Live at $URL"
+          echo "### Live at $URL" >> "$GITHUB_STEP_SUMMARY"
