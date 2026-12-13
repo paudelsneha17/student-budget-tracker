@@ -14,6 +14,32 @@ function validate(body) {
   return null;
 }
 
+// Applies optional ?month=YYYY-MM, ?category= and ?type= filters
+function applyFilters(transactions, query) {
+  const { month, category, type } = query;
+  if (month && !/^\d{4}-\d{2}$/.test(month)) return { error: 'Month must be YYYY-MM' };
+  return {
+    list: transactions.filter(t =>
+      (!month || t.date.startsWith(month)) &&
+      (!category || t.category === category) &&
+      (!type || t.type === type))
+  };
+}
+
+const csvCell = v => {
+  let s = String(v);
+  if (/^[=+\-@]/.test(s) && typeof v === 'string') s = "'" + s; // stop spreadsheet formula injection
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+
+const toRecord = body => ({
+  description: body.description.trim(),
+  amount: round(body.amount),
+  type: body.type,
+  category: body.category || 'Other',
+  date: body.date || new Date().toISOString().slice(0, 10)
+});
+
 // Wraps async route handlers so database errors become 500 responses
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -31,19 +57,33 @@ function createApp(store = createStore()) {
   });
 
   app.get('/api/transactions', wrap(async (req, res) => {
-    res.json(await store.list());
+    const { list, error } = applyFilters(await store.list(), req.query);
+    if (error) return res.status(400).json({ error });
+    res.json(list);
+  }));
+
+  app.get('/api/transactions/export.csv', wrap(async (req, res) => {
+    const { list, error } = applyFilters(await store.list(), req.query);
+    if (error) return res.status(400).json({ error });
+    const lines = [['Date', 'Description', 'Category', 'Type', 'Amount'].join(',')]
+      .concat(list.map(t => [t.date, t.description, t.category, t.type, t.amount.toFixed(2)].map(csvCell).join(',')));
+    res.set('Content-Type', 'text/csv');
+    res.set('Content-Disposition', 'attachment; filename="transactions.csv"');
+    res.send(lines.join('\n') + '\n');
+  }));
+
+  app.put('/api/transactions/:id', wrap(async (req, res) => {
+    const error = validate(req.body);
+    if (error) return res.status(400).json({ error });
+    const updated = await store.update(Number(req.params.id), toRecord(req.body));
+    if (!updated) return res.status(404).json({ error: 'Transaction not found' });
+    res.json(updated);
   }));
 
   app.post('/api/transactions', wrap(async (req, res) => {
     const error = validate(req.body);
     if (error) return res.status(400).json({ error });
-    const saved = await store.create({
-      description: req.body.description.trim(),
-      amount: round(req.body.amount),
-      type: req.body.type,
-      category: req.body.category || 'Other',
-      date: req.body.date || new Date().toISOString().slice(0, 10)
-    });
+    const saved = await store.create(toRecord(req.body));
     res.status(201).json(saved);
   }));
 
@@ -54,7 +94,8 @@ function createApp(store = createStore()) {
   }));
 
   app.get('/api/summary', wrap(async (req, res) => {
-    const transactions = await store.list();
+    const { list: transactions, error } = applyFilters(await store.list(), { month: req.query.month });
+    if (error) return res.status(400).json({ error });
     const income = transactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
     const expenses = transactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
     const byCategory = {};
