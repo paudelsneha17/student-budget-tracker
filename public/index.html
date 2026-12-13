@@ -36,6 +36,17 @@
     </section>
 
     <section class="panel">
+      <h2>Monthly budgets</h2>
+      <form id="budget-form">
+        <select id="budget-category"></select>
+        <input id="budget-limit" type="number" step="0.01" min="0.01" placeholder="Monthly limit" required>
+        <button type="submit">Set budget</button>
+      </form>
+      <p id="budget-error" class="error"></p>
+      <div id="budgets"><p class="muted">No budgets yet. Set a monthly limit for a category above.</p></div>
+    </section>
+
+    <section class="panel">
       <h2>Spending by category</h2>
       <div id="categories"><p class="muted">No expenses yet.</p></div>
     </section>

@@ -64,6 +64,38 @@ function createApp(store = createStore()) {
     res.json({ income: round(income), expenses: round(expenses), balance: round(income - expenses), byCategory });
   }));
 
+  // Monthly spending limits per expense category
+  const currentMonth = () => new Date().toISOString().slice(0, 7);
+
+  app.get('/api/budgets', wrap(async (req, res) => {
+    const month = req.query.month || currentMonth();
+    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'Month must be YYYY-MM' });
+    const [budgets, transactions] = await Promise.all([store.listBudgets(), store.list()]);
+    const result = budgets.map(({ category, limit }) => {
+      const spent = round(transactions
+        .filter(t => t.type === 'expense' && t.category === category && t.date.startsWith(month))
+        .reduce((s, t) => s + t.amount, 0));
+      const percent = Math.round((spent / limit) * 100);
+      const status = spent > limit ? 'over' : percent >= 80 ? 'warning' : 'ok';
+      return { category, limit, spent, remaining: round(limit - spent), percent, status };
+    });
+    res.json({ month, budgets: result });
+  }));
+
+  app.put('/api/budgets/:category', wrap(async (req, res) => {
+    const { category } = req.params;
+    const { limit } = req.body;
+    if (!CATEGORIES.includes(category) || category === 'Income') return res.status(400).json({ error: 'Unknown expense category' });
+    if (typeof limit !== 'number' || !(limit > 0)) return res.status(400).json({ error: 'Limit must be a positive number' });
+    res.json(await store.setBudget(category, round(limit)));
+  }));
+
+  app.delete('/api/budgets/:category', wrap(async (req, res) => {
+    const removed = await store.removeBudget(req.params.category);
+    if (!removed) return res.status(404).json({ error: 'No budget set for that category' });
+    res.json({ message: 'Deleted' });
+  }));
+
   app.use((err, req, res, next) => {
     console.error(err);
     res.status(500).json({ error: 'Something went wrong on the server' });

@@ -18,6 +18,7 @@ function toTransaction(row) {
 function createMemoryStore() {
   let transactions = [];
   let nextId = 1;
+  let budgets = {};
 
   return {
     kind: 'memory',
@@ -35,9 +36,22 @@ function createMemoryStore() {
       transactions = transactions.filter(t => t.id !== id);
       return transactions.length < before;
     },
+    async listBudgets() {
+      return Object.entries(budgets).map(([category, limit]) => ({ category, limit }));
+    },
+    async setBudget(category, limit) {
+      budgets[category] = limit;
+      return { category, limit };
+    },
+    async removeBudget(category) {
+      if (!(category in budgets)) return false;
+      delete budgets[category];
+      return true;
+    },
     async reset() {
       transactions = [];
       nextId = 1;
+      budgets = {};
     },
     async close() {}
   };
@@ -56,6 +70,11 @@ function createPgStore(pool) {
           category TEXT NOT NULL,
           date DATE NOT NULL
         )`);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS budgets (
+          category TEXT PRIMARY KEY,
+          monthly_limit NUMERIC(12, 2) NOT NULL
+        )`);
     },
     async list() {
       const { rows } = await pool.query('SELECT * FROM transactions ORDER BY id');
@@ -72,8 +91,24 @@ function createPgStore(pool) {
       const { rowCount } = await pool.query('DELETE FROM transactions WHERE id = $1', [id]);
       return rowCount > 0;
     },
+    async listBudgets() {
+      const { rows } = await pool.query('SELECT * FROM budgets ORDER BY category');
+      return rows.map(r => ({ category: r.category, limit: round(r.monthly_limit) }));
+    },
+    async setBudget(category, limit) {
+      await pool.query(
+        'INSERT INTO budgets (category, monthly_limit) VALUES ($1, $2) ON CONFLICT (category) DO UPDATE SET monthly_limit = EXCLUDED.monthly_limit',
+        [category, limit]
+      );
+      return { category, limit };
+    },
+    async removeBudget(category) {
+      const { rowCount } = await pool.query('DELETE FROM budgets WHERE category = $1', [category]);
+      return rowCount > 0;
+    },
     async reset() {
       await pool.query('DELETE FROM transactions');
+      await pool.query('DELETE FROM budgets');
     },
     async close() {
       if (pool.end) await pool.end();
