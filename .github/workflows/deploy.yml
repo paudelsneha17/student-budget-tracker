@@ -72,18 +72,16 @@ jobs:
         run: |
           ENV_FLAGS=""
           if [ -n "$DATABASE_URL" ]; then ENV_FLAGS="--set-env-vars=DATABASE_URL=$DATABASE_URL"; fi
-          gcloud run deploy "$SERVICE" \
-            --image "$IMAGE" \
-            --region "$REGION" \
-            --platform managed \
-            --allow-unauthenticated \
-            --port 8080 \
-            --no-traffic \
-            --tag candidate \
-            $ENV_FLAGS
-          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.traffic.filter(tag=candidate).url)' 2>/dev/null || true)
-          if [ -z "$URL" ]; then
+          COMMON="--image $IMAGE --region $REGION --platform managed --allow-unauthenticated --port 8080"
+          if gcloud run services describe "$SERVICE" --region "$REGION" >/dev/null 2>&1; then
+            # Existing service: new revision gets no traffic until the smoke test passes
+            gcloud run deploy "$SERVICE" $COMMON --no-traffic --tag candidate $ENV_FLAGS
             URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format=json | python3 -c "import json,sys; t=json.load(sys.stdin)['status']['traffic']; print(next(x['url'] for x in t if x.get('tag')=='candidate'))")
+          else
+            # First deploy: Cloud Run cannot create a service with no traffic
+            echo "Service does not exist yet, creating it"
+            gcloud run deploy "$SERVICE" $COMMON $ENV_FLAGS
+            URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
           fi
           echo "CANDIDATE_URL=$URL" >> "$GITHUB_ENV"
 
