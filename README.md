@@ -15,12 +15,13 @@ A web app that helps college students keep track of the money coming in and goin
 | Spending by category view | Done (Sprint 1) |
 | Input validation | Done (Sprint 1) |
 | Docker container and CI/CD pipeline | Done (Sprint 1) |
+| Automated tests on every push and pull request | Done (Sprint 2) |
 | Permanent storage in PostgreSQL | Done (Sprint 2) |
 | Safer deploys: Artifact Registry, smoke test, automatic rollback | Done (Sprint 2) |
-| Monthly budget limits with warnings at 80% and when over | Done (Sprint 2) |
-| Edit a transaction | Done (Sprint 2) |
-| Filter by month, category and type | Done (Sprint 2) |
-| Export transactions to CSV | Done (Sprint 2) |
+| Monthly budget limits with warnings at 80% and when over | Done (Sprint 3) |
+| Edit a transaction | Done (Sprint 3) |
+| Filter by month, category and type | Done (Sprint 3) |
+| Export transactions to CSV | Done (Sprint 3) |
 | User accounts / login | Future work |
 
 Sprint details are in [docs/sprints.md](docs/sprints.md).
@@ -157,7 +158,8 @@ I used AI tools throughout this project and reviewed and tested what they produc
 | Tool | What I used it for |
 |---|---|
 | Claude (Anthropic) | Planning the MVP scope, writing the Express API and frontend, writing the Jest tests, creating the Dockerfile and GitHub Actions workflow, and drafting this README |
-| Claude (Anthropic) | Sprint 2: adding PostgreSQL storage, moving the pipeline to Artifact Registry with a smoke test and rollback, and building budget limits, editing, filters and CSV export |
+| Claude (Anthropic) | Sprint 2 (CI/CD): writing more automated tests, adding PostgreSQL storage, and moving the pipeline to Artifact Registry with a smoke test and rollback |
+| Claude (Anthropic) | Sprint 3 (features): building budget limits, editing, filters and CSV export, and polishing the UI |
 | Claude (Anthropic) | Walking through Google Cloud setup: creating a service account, giving it the right roles, and adding GitHub secrets |
 
 What I learned from using AI: it was fast for boilerplate like the Dockerfile and workflow, but I still had to check the details myself. Examples: making sure the Cloud Run port matched the app's port, finding out that the original deploy failed because the Google Cloud secrets were missing from the repo, and catching that PostgreSQL dates could shift by a day depending on the server's time zone.
