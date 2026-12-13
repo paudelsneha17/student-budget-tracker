@@ -1,12 +1,30 @@
 const request = require('supertest');
-const { app, reset } = require('../src/app');
+const { createApp } = require('../src/app');
+const { createStore } = require('../src/store');
+const { makePgStore } = require('./helpers');
 
-beforeEach(() => reset());
+// Run the same API tests against both storage backends
+const backends = [
+  ['memory', () => createStore({ databaseUrl: '' })],
+  ['postgres', () => makePgStore().store]
+];
 
-describe('Budget Tracker API', () => {
-  test('health check works', async () => {
+describe.each(backends)('Budget Tracker API (%s)', (name, make) => {
+  let store;
+  let app;
+
+  beforeAll(async () => {
+    store = make();
+    await store.init();
+    app = createApp(store);
+  });
+
+  beforeEach(() => store.reset());
+
+  test('health check works and reports storage', async () => {
     const res = await request(app).get('/api/health').expect(200);
     expect(res.body.status).toBe('healthy');
+    expect(res.body.storage).toBe(name);
   });
 
   test('starts with no transactions', async () => {
@@ -17,30 +35,27 @@ describe('Budget Tracker API', () => {
   test('adds an expense', async () => {
     const res = await request(app)
       .post('/api/transactions')
-      .send({ description: 'Groceries', amount: 42.5, type: 'expense', category: 'Food' })
+      .send({ description: 'Groceries', amount: 42.5, type: 'expense', category: 'Food', date: '2026-12-01' })
       .expect(201);
-    expect(res.body.id).toBe(1);
-    expect(res.body.category).toBe('Food');
+    expect(res.body).toMatchObject({ description: 'Groceries', amount: 42.5, category: 'Food', date: '2026-12-01' });
   });
 
   test('rejects a negative amount', async () => {
-    await request(app)
-      .post('/api/transactions')
-      .send({ description: 'Bad', amount: -5, type: 'expense' })
-      .expect(400);
+    await request(app).post('/api/transactions').send({ description: 'Bad', amount: -5, type: 'expense' }).expect(400);
   });
 
   test('rejects a missing description', async () => {
-    await request(app)
-      .post('/api/transactions')
-      .send({ amount: 10, type: 'income' })
-      .expect(400);
+    await request(app).post('/api/transactions').send({ amount: 10, type: 'income' }).expect(400);
+  });
+
+  test('rejects a badly formatted date', async () => {
+    await request(app).post('/api/transactions').send({ description: 'X', amount: 1, type: 'expense', date: '12/01/2026' }).expect(400);
   });
 
   test('deletes a transaction', async () => {
-    await request(app).post('/api/transactions').send({ description: 'Bus', amount: 2, type: 'expense', category: 'Transport' });
-    await request(app).delete('/api/transactions/1').expect(200);
-    await request(app).delete('/api/transactions/1').expect(404);
+    const created = await request(app).post('/api/transactions').send({ description: 'Bus', amount: 2, type: 'expense', category: 'Transport' });
+    await request(app).delete('/api/transactions/' + created.body.id).expect(200);
+    await request(app).delete('/api/transactions/' + created.body.id).expect(404);
   });
 
   test('summary adds up income, expenses, and balance', async () => {

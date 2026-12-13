@@ -1,78 +1,75 @@
 const express = require('express');
 const path = require('path');
-
-const app = express();
-app.use(express.json());
-app.use(express.static(path.join(__dirname, '..', 'public')));
+const { createStore, round } = require('./store');
 
 const CATEGORIES = ['Food', 'Rent', 'Books', 'Transport', 'Fun', 'Income', 'Other'];
 
-// In-memory storage for the MVP (a database comes in Sprint 2)
-let transactions = [];
-let nextId = 1;
-
-function reset() {
-  transactions = [];
-  nextId = 1;
-}
-
 function validate(body) {
-  const { description, amount, type, category } = body;
-  if (!description || typeof description !== 'string') return 'Description is required';
+  const { description, amount, type, category, date } = body;
+  if (!description || typeof description !== 'string' || !description.trim()) return 'Description is required';
   if (typeof amount !== 'number' || !(amount > 0)) return 'Amount must be a positive number';
   if (!['income', 'expense'].includes(type)) return 'Type must be income or expense';
   if (category && !CATEGORIES.includes(category)) return 'Unknown category';
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Date must be YYYY-MM-DD';
   return null;
 }
 
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'healthy' });
-});
+// Wraps async route handlers so database errors become 500 responses
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-app.get('/api/categories', (req, res) => {
-  res.json(CATEGORIES);
-});
+function createApp(store = createStore()) {
+  const app = express();
+  app.use(express.json());
+  app.use(express.static(path.join(__dirname, '..', 'public')));
 
-app.get('/api/transactions', (req, res) => {
-  res.json(transactions);
-});
-
-app.post('/api/transactions', (req, res) => {
-  const error = validate(req.body);
-  if (error) return res.status(400).json({ error });
-  const t = {
-    id: nextId++,
-    description: req.body.description.trim(),
-    amount: Math.round(req.body.amount * 100) / 100,
-    type: req.body.type,
-    category: req.body.category || 'Other',
-    date: req.body.date || new Date().toISOString().slice(0, 10)
-  };
-  transactions.push(t);
-  res.status(201).json(t);
-});
-
-app.delete('/api/transactions/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const before = transactions.length;
-  transactions = transactions.filter(t => t.id !== id);
-  if (transactions.length === before) return res.status(404).json({ error: 'Transaction not found' });
-  res.json({ message: 'Deleted' });
-});
-
-app.get('/api/summary', (req, res) => {
-  const income = transactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const expenses = transactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  const byCategory = {};
-  transactions.filter(t => t.type === 'expense').forEach(t => {
-    byCategory[t.category] = Math.round(((byCategory[t.category] || 0) + t.amount) * 100) / 100;
+  app.get('/api/health', (req, res) => {
+    res.json({ status: 'healthy', storage: store.kind });
   });
-  res.json({
-    income: Math.round(income * 100) / 100,
-    expenses: Math.round(expenses * 100) / 100,
-    balance: Math.round((income - expenses) * 100) / 100,
-    byCategory
-  });
-});
 
-module.exports = { app, reset };
+  app.get('/api/categories', (req, res) => {
+    res.json(CATEGORIES);
+  });
+
+  app.get('/api/transactions', wrap(async (req, res) => {
+    res.json(await store.list());
+  }));
+
+  app.post('/api/transactions', wrap(async (req, res) => {
+    const error = validate(req.body);
+    if (error) return res.status(400).json({ error });
+    const saved = await store.create({
+      description: req.body.description.trim(),
+      amount: round(req.body.amount),
+      type: req.body.type,
+      category: req.body.category || 'Other',
+      date: req.body.date || new Date().toISOString().slice(0, 10)
+    });
+    res.status(201).json(saved);
+  }));
+
+  app.delete('/api/transactions/:id', wrap(async (req, res) => {
+    const removed = await store.remove(Number(req.params.id));
+    if (!removed) return res.status(404).json({ error: 'Transaction not found' });
+    res.json({ message: 'Deleted' });
+  }));
+
+  app.get('/api/summary', wrap(async (req, res) => {
+    const transactions = await store.list();
+    const income = transactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const expenses = transactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const byCategory = {};
+    transactions.filter(t => t.type === 'expense').forEach(t => {
+      byCategory[t.category] = round((byCategory[t.category] || 0) + t.amount);
+    });
+    res.json({ income: round(income), expenses: round(expenses), balance: round(income - expenses), byCategory });
+  }));
+
+  app.use((err, req, res, next) => {
+    console.error(err);
+    res.status(500).json({ error: 'Something went wrong on the server' });
+  });
+
+  return app;
+}
+
+module.exports = { createApp, CATEGORIES };
