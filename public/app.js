@@ -5,6 +5,8 @@ async function loadCategories() {
   const cats = await res.json();
   document.getElementById('category').innerHTML =
     cats.map(c => `<option value="${c}">${c}</option>`).join('');
+  document.getElementById('filter-category').innerHTML = '<option value="">All</option>' +
+    cats.map(c => `<option value="${c}">${c}</option>`).join('');
   document.getElementById('budget-category').innerHTML =
     cats.filter(c => c !== 'Income').map(c => `<option value="${c}">${c}</option>`).join('');
 }
@@ -54,8 +56,47 @@ document.getElementById('budget-form').addEventListener('submit', async e => {
   refreshBudgets();
 });
 
+let editingId = null;
+
+function filterQuery() {
+  const params = new URLSearchParams();
+  const month = document.getElementById('filter-month').value;
+  const category = document.getElementById('filter-category').value;
+  const type = document.getElementById('filter-type').value;
+  if (month) params.set('month', month);
+  if (category) params.set('category', category);
+  if (type) params.set('type', type);
+  const q = params.toString();
+  return q ? '?' + q : '';
+}
+
+function startEdit(t) {
+  editingId = t.id;
+  document.getElementById('description').value = t.description;
+  document.getElementById('amount').value = t.amount;
+  document.getElementById('type').value = t.type;
+  document.getElementById('category').value = t.category;
+  document.getElementById('date').value = t.date;
+  document.getElementById('submit-btn').textContent = 'Save changes';
+  document.getElementById('cancel-edit').hidden = false;
+  document.getElementById('description').focus();
+}
+
+function stopEdit() {
+  editingId = null;
+  document.getElementById('form').reset();
+  document.getElementById('submit-btn').textContent = 'Add';
+  document.getElementById('cancel-edit').hidden = true;
+}
+
 async function refresh() {
-  const [txRes, sumRes] = await Promise.all([fetch('/api/transactions'), fetch('/api/summary')]);
+  const q = filterQuery();
+  const month = document.getElementById('filter-month').value;
+  document.getElementById('export').href = '/api/transactions/export.csv' + q;
+  const [txRes, sumRes] = await Promise.all([
+    fetch('/api/transactions' + q),
+    fetch('/api/summary' + (month ? '?month=' + month : ''))
+  ]);
   const transactions = await txRes.json();
   const summary = await sumRes.json();
 
@@ -70,15 +111,19 @@ async function refresh() {
     const sign = t.type === 'income' ? '+' : '-';
     row.innerHTML = `<td>${t.date}</td><td></td><td>${t.category}</td>
       <td class="right ${t.type === 'income' ? 'pos' : 'neg'}">${sign}${money(t.amount)}</td>
-      <td><button class="del" title="Delete">✕</button></td>`;
+      <td class="actions"><button class="edit" title="Edit">✎</button><button class="del" title="Delete">✕</button></td>`;
     row.children[1].textContent = t.description;
+    row.querySelector('.edit').onclick = () => startEdit(t);
     row.querySelector('.del').onclick = async () => {
       await fetch('/api/transactions/' + t.id, { method: 'DELETE' });
+      if (editingId === t.id) stopEdit();
       refresh();
     };
     list.appendChild(row);
   });
-  document.getElementById('empty').style.display = transactions.length ? 'none' : 'block';
+  const empty = document.getElementById('empty');
+  empty.style.display = transactions.length ? 'none' : 'block';
+  empty.textContent = q ? 'No transactions match these filters.' : 'No transactions yet. Add your first one above.';
 
   const cats = Object.entries(summary.byCategory);
   const max = Math.max(...cats.map(c => c[1]), 1);
@@ -100,8 +145,8 @@ document.getElementById('form').addEventListener('submit', async e => {
     category: document.getElementById('category').value,
     date: document.getElementById('date').value || undefined
   };
-  const res = await fetch('/api/transactions', {
-    method: 'POST',
+  const res = await fetch(editingId ? '/api/transactions/' + editingId : '/api/transactions', {
+    method: editingId ? 'PUT' : 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
@@ -111,8 +156,16 @@ document.getElementById('form').addEventListener('submit', async e => {
     return;
   }
   err.textContent = '';
-  e.target.reset();
+  stopEdit();
   refresh();
 });
+
+document.getElementById('cancel-edit').onclick = stopEdit;
+['filter-month', 'filter-category', 'filter-type'].forEach(id =>
+  document.getElementById(id).addEventListener('change', refresh));
+document.getElementById('clear-filters').onclick = () => {
+  ['filter-month', 'filter-category', 'filter-type'].forEach(id => { document.getElementById(id).value = ''; });
+  refresh();
+};
 
 loadCategories().then(refresh);

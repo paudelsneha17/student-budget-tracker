@@ -31,6 +31,12 @@ function createMemoryStore() {
       transactions.push(saved);
       return { ...saved };
     },
+    async update(id, t) {
+      const i = transactions.findIndex(x => x.id === id);
+      if (i === -1) return null;
+      transactions[i] = { id, ...t };
+      return { ...transactions[i] };
+    },
     async remove(id) {
       const before = transactions.length;
       transactions = transactions.filter(t => t.id !== id);
@@ -86,6 +92,13 @@ function createPgStore(pool) {
         [t.description, t.amount, t.type, t.category, t.date]
       );
       return toTransaction(rows[0]);
+    },
+    async update(id, t) {
+      const { rows } = await pool.query(
+        'UPDATE transactions SET description = $1, amount = $2, type = $3, category = $4, date = $5 WHERE id = $6 RETURNING *',
+        [t.description, t.amount, t.type, t.category, t.date, id]
+      );
+      return rows[0] ? toTransaction(rows[0]) : null;
     },
     async remove(id) {
       const { rowCount } = await pool.query('DELETE FROM transactions WHERE id = $1', [id]);
